@@ -213,7 +213,10 @@ def list_orc(spec, st, company):
     base = "https://%s/hcmRestApi/resources/latest/recruitingCEJobRequisitions" % host
     out, seen = [], set()
     finders = ["findReqs;siteNumber=%s,limit=25,offset=%d,sortBy=POSTING_DATES_DESC" % (site, o) for o in (0, 25, 50, 75, 100, 125)]
-    finders.append("findReqs;siteNumber=%s,keyword=intern,limit=25,sortBy=POSTING_DATES_DESC" % site)
+    # Keyword search is fuzzy ("intern" also matches Internal / International): sorted by date it returned only
+    # senior jobs, so JPMorgan's 2027 internships were never seen (2026-12-03). Sorted by RELEVANCY, 100 each.
+    for kw in ("internship", "intern", "2027"):
+        finders.append("findReqs;siteNumber=%s,keyword=%s,limit=100,sortBy=RELEVANCY" % (site, kw))
     for f in finders:
         d = http.get_json(base + "?onlyData=true&expand=requisitionList.secondaryLocations&finder=" + quote(f, safe=";=,"))
         time.sleep(PAUSE)
