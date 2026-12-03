@@ -16,6 +16,7 @@ import http_client as http
 from rules import clean_text, is_internship, workday_req_id
 
 PAUSE = 0.25          # politeness gap between requests to the same host
+WD_PAUSE = 1.0        # Workday answers HTTP 429 quickly (2026-12-01), so a longer gap between its list pages
 WD_PAGE = 20
 WD_MAX_PAGES = 25     # 500 jobs per query, plenty for intern-filtered queries
 FACET_TTL = 24 * 3600
@@ -80,7 +81,7 @@ def list_workday(spec, st, company):
               "intern": _pick(vals, INTERN_FACET, re.compile(r"internal|international", re.I), INTERN_PARAM),
               "us": _pick(vals, US_FACET)}
         st["wd_facets"] = fc
-        time.sleep(PAUSE)
+        time.sleep(WD_PAUSE)
     us = fc.get("us") or {}
     if spec.get("all"):
         queries = [(dict(us), "", WD_MAX_PAGES, False)]
@@ -98,7 +99,7 @@ def list_workday(spec, st, company):
         for _ in range(max_pages):
             d = http.post_json(api + "/jobs", {"appliedFacets": applied, "limit": WD_PAGE, "offset": offset,
                                                "searchText": text})
-            time.sleep(PAUSE)
+            time.sleep(WD_PAUSE)
             if total is None:
                 total = d.get("total") or 0
                 if hint and total == 0:

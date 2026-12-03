@@ -23,6 +23,14 @@ Targets live in `targets.json`: the 121 H1B_LIST companies (H-1B sponsors, ranke
 - All 121 targets get the loud 🔥 message; only the top 25 (`"autostar": true` in `targets.json`) are starred automatically; ⭐ never un-stars. Resume generation is currently off (`RESUMES_ENABLED = False` in `mac/resume_runner.py`). Taps are processed on the next check (~3 min).
 - Starred jobs live in `stars.json` on the state branch.
 
+## JOB_APP (phone + Mac app) and web push
+- App: https://purnavasanth01.github.io/JOB_APP/ (repo `purnavasanth01/JOB_APP`). It reads `alerts.csv` (state branch) and `targets.json` from this repo.
+- Each run reads the app's `sync/state.json` (branch `data` of JOB_APP):
+  - companies blacklisted in the app are dropped ("blacklisted in app"), for Telegram too;
+  - every device that tapped 🔔 gets Web Push: one notification per H1B_LIST job (👑 top 25, 🔥 others, max 8 per run) and one "🔔 N new jobs" summary for the rest.
+- Re-check (`RECHECK_VERSION` in `main.py`): still-open H1B_LIST jobs from the first-run backlog, or dropped for their title by older role rules, are judged once more with today's rules. Passing ones go to `alerts.csv` (the app) tagged "🕓 older posting (re-check)", with no push / Telegram. Bump `RECHECK_VERSION` after a role-rule change to do it again.
+- Needs the secret `VAPID_PRIVATE_KEY` (PEM; the matching public key is `VAPID_PUBLIC` in the app). `pywebpush` comes from `requirements.txt`.
+
 ## Files (on the `state` branch, updated every run)
 - `backlog.csv` – everything already open when the listener first saw each source (go through these).
 - `alerts.csv` – every alert sent. `missed.csv` – jobs only Listener 3 caught.

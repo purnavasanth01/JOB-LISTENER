@@ -15,11 +15,13 @@ One run = fetch everything, alert only on jobs never seen before, save state. Gi
   python main.py --dry-run --only workday:nvidia   test one source without saving anything
 """
 import argparse
+import contextlib
 import csv
 import hashlib
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -37,7 +39,15 @@ DETAIL_BUDGET = 150         # description fetches per run; the rest wait for the
 DETAIL_LANES = 8            # websites read in parallel; each website still gets one request at a time
 RUN_BUDGET = 200            # seconds; after this, remaining descriptions wait for the next run
 BROKEN_AFTER = 3600         # alert when a source has failed for 1 hour...
-BROKEN_AFTER_SLOW = 86400   # ...or 1 day for naturally flaky sources (Microsoft 429s, Google HTML)
+BROKEN_AFTER_SLOW = 86400   # ...or 1 day for naturally flaky sources (Microsoft 429s, Google HTML) and any HTTP 429
+REALERT_AFTER = 86400       # a source that broke, came back and broke again is announced again at most once a day
+# Workday (myworkdayjobs.com): since 2026-12-01 it answers GitHub's servers with HTTP 429 "too many requests" when
+# all ~43 Workday sites are read every 3 min. So each Workday site is read every 15 min (30 min while it answers
+# 429), spread over the runs, at most WORKDAY_LANES sites at the same time. --only always reads.
+WORKDAY_EVERY = 15 * 60
+WORKDAY_EVERY_429 = 30 * 60
+WORKDAY_SLACK = 90          # runs come every ~3 min: a site due in under 90 s is read now
+WORKDAY_LANES = 2
 REKEY_MIN = 50              # this many "new" jobs at once from one source = probably the site changed ids
 DUP_WINDOW_DAYS = 45        # same company + near-identical title alerted within this window = duplicate
 HEARTBEAT_HOUR = 9          # daily "listener alive" message after 9 AM Central
@@ -46,6 +56,13 @@ CSV_FIELDS = ["found_at", "company", "rank", "title", "role", "location", "tags"
               "reason", "evidence"]
 VAGUE_MIN_TECH_WORDS = 4    # vague title is kept when its description has this many distinct tech words
 STAR_KEEP_DAYS = 60
+# Re-check (Purna 2026-11-30): H1B_LIST jobs that went to backlog.csv on the first run, or were dropped by an OLDER
+# version of the role rules, are judged again once with today's rules. Passing ones go to alerts.csv (the app)
+# tagged RECHECK_TAG, with NO push / Telegram. Bump RECHECK_VERSION after a role-rule change to re-check again.
+RECHECK_VERSION = 1
+RECHECK_PER_RUN = 60        # at most this many re-checks start per run (descriptions are the slow part)
+RECHECK_TAG = "🕓 older posting (re-check)"
+RECHECK_REASONS = ("role excluded", "not a software role")
 SOURCE_NAMES = {"workday": "Workday", "greenhouse": "Greenhouse", "ashby": "Ashby", "lever": "Lever",
                 "smartrecruiters": "SmartRecruiters", "orc": "Oracle Cloud", "amazon": "Amazon site",
                 "google": "Google site", "microsoft": "Microsoft site", "eightfold": "Netflix site",
@@ -151,12 +168,16 @@ class Index:
         self.by_company.setdefault(entry.get("c"), []).append(
             (rules.title_tokens(entry.get("ti")), key, entry.get("t"), entry.get("o"), entry.get("l")))
 
-    def match(self, cid, tokens, ukeys, only_alerted_since=None):
+    def match(self, cid, tokens, ukeys, only_alerted_since=None, recheck_of=None):
         """only_alerted_since set = alert-time check: the same URL/ID already alerted or in the backlog blocks
         forever; a near-identical title blocks only if it was alerted after that date. Dropped entries never
-        block (a list may drop a job its own company site shows with better details)."""
+        block (a list may drop a job its own company site shows with better details).
+        recheck_of = key of a job being re-checked: its own entry and other never-shown entries (backlog / seed
+        drops) do not block it."""
         for k in ukeys:
             hit = self.by_key.get(k)
+            if recheck_of and (hit == recheck_of or self.outcome.get(hit, "").startswith("seed")):
+                continue
             if hit and not (only_alerted_since is not None and "drop" in self.outcome.get(hit, "")):
                 return hit
         for toks, key, t, outcome, layer in self.by_company.get(cid, []):
@@ -189,7 +210,10 @@ class Run:
         self.alerts = []
         self.groups = {}
         self.source_ok = {}
+        self.skipped = set()           # Workday sites not due this run (read every 15 min, see WORKDAY_EVERY)
+        self.recovered = []            # sources that came back this run (listed in the daily "alive" message)
         self.details_used = 0
+        self.rechecked = 0             # older jobs added to the app by the re-check this run (no push)
         self.jd_files = {}             # hid -> JD markdown (written to state/jds/ at the end of the run)
 
     # ---------------- helpers
@@ -220,6 +244,8 @@ class Run:
              "o": outcome, "l": job["layer"], "s": job["source"]}
         if reason:
             e["r"] = reason[:60]
+        if job.get("recheck"):
+            e["rc"] = RECHECK_VERSION
         self.st.seen[job["key"]] = e
         self.index.add(job["key"], e)
         self.st.meta.get("detail_fails", {}).pop(job["key"], None)
@@ -276,16 +302,31 @@ class Run:
             specs.append((spec, None))
         if only:
             specs = [(s, t) for s, t in specs if sources.source_id(s).startswith(only)]
+        else:
+            due = []
+            for s, t in specs:
+                if self.workday_due(s):
+                    due.append((s, t))
+                else:
+                    sid = sources.source_id(s)
+                    self.skipped.add(sid)
+                    self.source_ok[sid] = not self.st.health.get(sid, {}).get("fails")   # last known state
+            specs = due
+        for s, _ in specs:
+            if s["type"] == "workday":
+                self.st.health.setdefault(sources.source_id(s), {})["tried_at"] = self.now_s
+        wd_gate = threading.BoundedSemaphore(WORKDAY_LANES)
 
         def one(spec, target):
             sid = sources.source_id(spec)
             h = self.st.health.setdefault(sid, {})
-            started = time.time()
-            try:
-                jobs = sources.LISTERS[spec["type"]](spec, h, target["name"] if target else None)
-                return sid, spec, target, jobs, None, time.time() - started
-            except Exception as e:  # noqa: BLE001 - one broken source must never stop the others
-                return sid, spec, target, None, e, time.time() - started
+            with (wd_gate if spec["type"] == "workday" else contextlib.nullcontext()):
+                started = time.time()
+                try:
+                    jobs = sources.LISTERS[spec["type"]](spec, h, target["name"] if target else None)
+                    return sid, spec, target, jobs, None, time.time() - started
+                except Exception as e:  # noqa: BLE001 - one broken source must never stop the others
+                    return sid, spec, target, None, e, time.time() - started
 
         with ThreadPoolExecutor(max_workers=10) as ex:
             results = list(ex.map(lambda st: one(*st), specs))
@@ -293,13 +334,34 @@ class Run:
             self.update_health(sid, spec, jobs, err)
             self.log("%-46s %s (%.1fs)" % (sid, ("%d jobs" % len(jobs)) if jobs is not None and not err else
                                            ("unchanged" if not err else "ERROR %s" % str(err)[:90]), secs))
+        if self.skipped:
+            self.log("workday: %d site(s) read this run, %d wait for their 15-min turn" % (
+                sum(1 for s, _ in specs if s["type"] == "workday"), len(self.skipped)))
         return results
+
+    def workday_due(self, spec):
+        """Workday sites are read every WORKDAY_EVERY (WORKDAY_EVERY_429 while answering 429), not every run."""
+        if spec["type"] != "workday":
+            return True
+        h = self.st.health.setdefault(sources.source_id(spec), {})
+        last = parse_iso(h.get("tried_at"))
+        if last is None:
+            # first run under this rule: give each site its own start time inside the 15 min, so the
+            # ~43 Workday sites are spread over the runs instead of all being read in the same one
+            off = int(hashlib.sha1(sources.source_id(spec).encode()).hexdigest()[:8], 16) % WORKDAY_EVERY
+            h["tried_at"] = iso(self.now - timedelta(seconds=off))
+            return False
+        every = WORKDAY_EVERY_429 if "429" in (h.get("last_err") or "") else WORKDAY_EVERY
+        return (self.now - last).total_seconds() >= every - WORKDAY_SLACK
 
     def update_health(self, sid, spec, jobs, err):
         h = self.st.health.setdefault(sid, {})
         if err is None:
             if h.get("broken_alerted"):
-                self.status.append("✅ %s is working again" % sid)
+                # no Telegram message: a site that answers once and then fails again made ❌/✅/❌ spam.
+                # Recoveries are listed in the daily "Job listener alive" message instead.
+                self.log("recovered: %s" % sid)
+                self.recovered.append(sid)
             h.update(ok_at=self.now_s, fails=0, broken_alerted=False)
             h.pop("first_fail", None)
             h.pop("last_err", None)
@@ -315,10 +377,16 @@ class Run:
         h["fails"] = h.get("fails", 0) + 1
         h.setdefault("first_fail", self.now_s)
         h["last_err"] = ("%s: %s" % (type(err).__name__, err))[:200]
-        limit = BROKEN_AFTER_SLOW if spec["type"] in sources.SLOW_ALARM else BROKEN_AFTER
+        slow = spec["type"] in sources.SLOW_ALARM or getattr(err, "code", None) == 429   # 429 = "slow down", not broken
+        limit = BROKEN_AFTER_SLOW if slow else BROKEN_AFTER
         first = parse_iso(h["first_fail"]) or self.now
         if not h.get("broken_alerted") and (self.now - first).total_seconds() >= limit:
             h["broken_alerted"] = True
+            last_alert = parse_iso(h.get("alerted_at"))
+            if last_alert and (self.now - last_alert).total_seconds() < REALERT_AFTER:
+                self.log("still failing, already announced %s: %s" % (h["alerted_at"], sid))
+                return
+            h["alerted_at"] = self.now_s
             self.status.append("❌ %s failing since %s: %s" % (sid, h["first_fail"], h["last_err"][:120]))
 
     # ---------------- seeding (first time a source is seen: no alerts, everything to backlog.csv)
@@ -401,7 +469,10 @@ class Run:
                 if t and t.get("sources"):
                     direct = [sources.source_id(s) for s in t["sources"]]
                     healthy = all(self.source_ok.get(d) and self.st.health.get(d, {}).get("seeded") for d in direct)
-                    j["l3_tag"] = "MISSED by L1/L2" if healthy else "via L3 (direct source down)"
+                    if any(d in self.skipped for d in direct):
+                        j["l3_tag"] = "via L3"          # its Workday site was not read this run (15-min turn)
+                    else:
+                        j["l3_tag"] = "MISSED by L1/L2" if healthy else "via L3 (direct source down)"
                 else:
                     j["l3_tag"] = "via L3"
                 candidates.append(j)
@@ -410,28 +481,62 @@ class Run:
         # retry jobs that waited for a description last run
         known = {c["key"] for c in candidates}
         for p in self.st.pending:
-            if p["key"] not in self.st.seen and p["key"] not in known:
+            if (p["key"] not in self.st.seen or p.get("recheck")) and p["key"] not in known:
                 cid, target = self.resolve(p["company"]) if p["layer"] == "L3" else (p["cid"], self._target_by_cid(p["cid"]))
                 p["target"] = target
                 candidates.append(p)
                 known.add(p["key"])
         self.st.pending = []
+        candidates.extend(self.recheck_candidates(results, known))
         if seeded_now:
             total = sum(n for _, n in seeded_now)
             self.status.append("🟢 First look at %d source(s): %d relevant jobs saved to backlog.csv (no alerts for "
                                "these)." % (len(seeded_now), total))
         self.evaluate(candidates)
 
+    def recheck_candidates(self, results, known):
+        """Still-open H1B_LIST jobs that were never shown: first-run backlog ("seed") or dropped for their title by
+        older role rules. Each is re-judged once (seen entry gets "rc"); only jobs the sources list right now."""
+        out = []
+        for sid, spec, target, jobs, err, _ in results:
+            if err is not None or not jobs:
+                continue
+            for j in jobs:
+                e = self.st.seen.get(j["key"])
+                if not e or e.get("rc", 0) >= RECHECK_VERSION or j["key"] in known:
+                    continue
+                o, r = e.get("o") or "", e.get("r") or ""
+                if not (o == "seed" or (o in ("seed-drop", "drop") and r.startswith(RECHECK_REASONS))):
+                    continue
+                if target is None:
+                    cid, t = self.resolve(j["company"])
+                    if not t:
+                        continue
+                    j.update(layer="L3", source=sid, cid=cid, target=t, company=t["name"], l3_tag="via L3")
+                elif not j.get("layer"):
+                    j.update(layer="L1" if spec["type"] in OWN_TYPES else "L2", source=sid, cid=target["cid"],
+                             company=target["name"], target=target)
+                if self.prefilter(j, allow_vague=True)[1]:   # still fails the title / list checks: done, no new row
+                    e["rc"] = RECHECK_VERSION
+                    continue
+                j["recheck"] = True
+                out.append(j)
+                known.add(j["key"])
+        out.sort(key=lambda j: (j["target"]["rank"], j["layer"]))
+        if out:
+            self.log("re-check: %d older H1B_LIST jobs waiting, %d this run" % (len(out), min(len(out), RECHECK_PER_RUN)))
+        return out[:RECHECK_PER_RUN]
+
     def _target_by_cid(self, cid):
         return next((t for t in self.targets if t["cid"] == cid), None)
 
     def evaluate(self, candidates):
         since = iso(self.now - timedelta(days=DUP_WINDOW_DAYS))
-        # targets first (by rank), then everything else
-        candidates.sort(key=lambda j: ((j.get("target") or {}).get("rank", 999), j["layer"]))
+        # new jobs first (targets by rank, then everything else), re-checks of older jobs last
+        candidates.sort(key=lambda j: (bool(j.get("recheck")), (j.get("target") or {}).get("rank", 999), j["layer"]))
         ready = []
         for j in candidates:                              # 1) cheap title / list checks
-            if j["key"] in self.st.seen or any(r[0]["key"] == j["key"] for r in ready):
+            if (j["key"] in self.st.seen and not j.get("recheck")) or any(r[0]["key"] == j["key"] for r in ready):
                 continue
             role, reason = self.prefilter(j, allow_vague=True)
             if reason:
@@ -490,9 +595,18 @@ class Run:
                 self.groups[gkey]["count"] += 1
                 self.record(j, "alert")
                 continue
-            dup = self.index.match(j["cid"], toks, self.keys_of(j), only_alerted_since=since)
+            dup = self.index.match(j["cid"], toks, self.keys_of(j), only_alerted_since=since,
+                                   recheck_of=j["key"] if j.get("recheck") else None)
             if dup:
                 self.record(j, "dup:" + dup)
+                continue
+            if j.get("recheck"):                          # older job: app only (alerts.csv), no push / Telegram
+                flags.insert(0, RECHECK_TAG)              # first: the app joins unknown tags onto the one before
+                loc = "; ".join(list(dict.fromkeys(l.strip() for l in (locs or j.get("locations") or []) if l))[:3])
+                self.groups[gkey] = {"count": 1}
+                self.record(j, "alert")
+                self.rows["alerts.csv"].append(self.row(j, role, flags, location=loc, evidence=elig["line"] or ""))
+                self.rechecked += 1
                 continue
             loc = "; ".join(list(dict.fromkeys(l.strip() for l in (locs or j.get("locations") or []) if l))[:3])
             hid = hashlib.sha1(j["key"].encode()).hexdigest()[:10]
@@ -669,6 +783,9 @@ class Run:
         d["alerts"] += len(self.alerts)
         d["dropped"] += len(self.rows["dropped.csv"])
         d["missed"] += len(self.rows["missed.csv"])
+        if self.recovered:
+            rec = d.setdefault("recovered", [])
+            rec.extend(s for s in self.recovered if s not in rec)
         last = parse_iso(m.get("last_run"))
         if last and (self.now - last).total_seconds() > 1800:
             d["gaps"] = d.get("gaps", 0) + 1
@@ -683,11 +800,15 @@ class Run:
         broken = [s for s, h in self.st.health.items() if h.get("broken_alerted")]
         zero = [s for s, h in self.st.health.items()
                 if h.get("zero_since") and (self.now - (parse_iso(h["zero_since"]) or self.now)).days >= 1]
+        busy = [s for s, h in self.st.health.items() if h.get("fails") and "429" in (h.get("last_err") or "")]
+        recovered = y.get("recovered") or []
         body = ("Yesterday: %d runs, %d alerts, %d dropped, %d caught only by Listener 3, %d run gaps >30 min.\n"
-                "Sources: %d OK, %d broken%s.%s" % (
+                "Sources: %d OK, %d broken%s.%s%s%s" % (
                     y.get("runs", 0), y.get("alerts", 0), y.get("dropped", 0), y.get("missed", 0), y.get("gaps", 0),
                     sum(1 for v in self.source_ok.values() if v), len(broken),
                     (" (" + ", ".join(broken[:6]) + ")") if broken else "",
+                    ("\nToo many requests (HTTP 429) right now: %d (%s)" % (len(busy), ", ".join(busy[:6]))) if busy else "",
+                    ("\nWorking again yesterday: " + ", ".join(recovered[:8])) if recovered else "",
                     ("\nNo jobs for 24h+: " + ", ".join(zero[:8])) if zero else ""))
         if notify.send_status("✅ Job listener alive", body, self.log, priority="low") or not any(notify.configured().values()):
             m["heartbeat"] = today
@@ -718,9 +839,10 @@ class Run:
         self.deliver()
         self.heartbeat()
         self.prune_stars()
-        self.log("done in %.1fs: %d alerts, %d dropped, %d deferred, %d descriptions fetched, %d jobs known" % (
-            time.time() - self.t0, len(self.alerts), len(self.rows["dropped.csv"]), len(self.st.pending),
-            self.details_used, len(self.st.seen)))
+        self.log("done in %.1fs: %d alerts, %d re-check jobs to app (no push), %d dropped, %d deferred, "
+                 "%d descriptions fetched, %d jobs known" % (
+                     time.time() - self.t0, len(self.alerts), self.rechecked, len(self.rows["dropped.csv"]),
+                     len(self.st.pending), self.details_used, len(self.st.seen)))
         self.finish()
 
 
