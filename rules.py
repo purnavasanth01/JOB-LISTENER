@@ -309,7 +309,12 @@ NO_SPONSOR = rx(r"\bnot\s+(be\s+)?eligible\s+for\s+(\w+\s+){0,3}sponsor\w*"
                 r"|\b(unable|cannot|can'?t|won'?t|will not|do not|does not|not able) (to )?sponsor\b"
                 r"|\bsponsor\w*\s+(is|are|will be)\s+not\s+(available|offered|provided|possible|an option)"
                 r"|\bsponsorship\s*[:\-]\s*(not available|none|no)\b"
-                r"|\bno\s+(visa\s+|immigration\s+|employment\s+)?sponsorship\b(?!\s+(is\s+)?(required|needed|necessary))")
+                r"|\bno\s+(visa\s+|immigration\s+|employment\s+)?sponsorship\b(?!\s+(is\s+)?(required|needed|necessary))"
+                # Purna 2026-11-11: "eligible / authorized to work in the US without visa sponsorship" is a drop too
+                r"|(?<!with or )\bwithout\s+(the\s+)?(need\s+(for|of)\s+|requiring\s+|needing\s+|requirement\s+(for|of)\s+)?"
+                r"(any\s+|current\s+or\s+future\s+|future\s+)?(visa\s+|employment\s+|employer\s+|company\s+|immigration\s+|work\s+)?"
+                r"sponsorship"
+                r"|\b(not|never)\s+(require|need)\w*\s+(\w+\s+){0,3}sponsorship")
 F1_EXCLUDED = rx(r"\bf-?1\b[^.]{0,140}\b(not eligible|ineligible|unable|cannot|will not|won'?t)\b"
                  r"|\b(cpt|opt)\b[^.]{0,90}\b(not eligible|will not|won'?t|cannot|unable)\b"
                  r"|\b(not eligible|ineligible)\b[^.]{0,90}\bf-?1\b")

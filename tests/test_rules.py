@@ -163,6 +163,11 @@ class HardDrops(unittest.TestCase):
             "Visa sponsorship is not available for this position.": "no visa sponsorship",
             "No visa sponsorship.": "no visa sponsorship",
             "Sponsorship: Not available": "no visa sponsorship",
+            "Eligible to work in the United States without visa sponsorship.": "no visa sponsorship",
+            "Must be authorized to work in the US without sponsorship.": "no visa sponsorship",
+            "Candidates must be legally authorized to work in the U.S. without the need for employer sponsorship.":
+                "no visa sponsorship",
+            "Applicants must not require visa sponsorship.": "no visa sponsorship",
             "Due to contract requirements, US Citizenship or Permanent Work Authorization is required.":
                 "requires US citizenship / PR / asylee",
             "US citizenship is required for this position.": "requires US citizenship / PR / asylee",
@@ -174,6 +179,7 @@ class HardDrops(unittest.TestCase):
             "Visa sponsorship is available for this role.",
             "We will consider sponsoring visas for strong candidates.",
             "No sponsorship is required for CPT students.",
+            "We welcome candidates with or without sponsorship needs.",
             "We do not discriminate on the basis of citizenship status or visa status.",
             "Roku has a track record of offering H1B sponsorships, with 54 in 2026.",
             "Must be a US Citizen, permanent resident or be an MS student with work authorization (F1 on CPT accepted).",
