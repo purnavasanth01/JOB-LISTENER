@@ -1,0 +1,55 @@
+name: watchman
+
+# Checks every 30 minutes that the listener + the app really see every job, and keeps a log.
+# Writes ONLY to the branch "watchman" (watchman.json = latest report, watchman.log = history). Never touches "state".
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7,37 * * * *"
+
+concurrency:
+  group: watchman
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Load old log (watchman branch)
+        env:
+          REPO_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+        run: |
+          if git ls-remote --exit-code --heads origin watchman > /dev/null 2>&1; then
+            git clone --quiet --depth 1 --branch watchman "$REPO_URL" wm
+          else
+            mkdir -p wm
+          fi
+
+      - name: Run watchman
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python watchman.py --json wm/watchman.json --log wm/watchman.log
+
+      - name: Save report + log
+        env:
+          REPO_URL: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+        run: |
+          cd wm
+          tail -n 1500 watchman.log > watchman.log.tmp && mv watchman.log.tmp watchman.log   # keep about 30 days
+          if [ ! -d .git ]; then git init --quiet -b watchman && git remote add origin "$REPO_URL"; fi
+          git config user.name "job-listener-bot"
+          git config user.email "job-listener-bot@users.noreply.github.com"
+          git checkout --quiet --orphan next
+          git add -A
+          git commit --quiet -m "watchman $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for i in 1 2 3; do git push --quiet --force origin HEAD:watchman && break; sleep 5; done
