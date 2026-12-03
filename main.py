@@ -252,7 +252,11 @@ class Run:
 
     def row(self, job, role="", tags=(), reason="", location=None, evidence=""):
         t = job.get("target")
-        return {"found_at": central_now().strftime("%Y-%m-%d %H:%M"), "company": job["company"],
+        found = central_now()
+        first = parse_iso(job.get("first_found"))
+        if first:
+            found = first.astimezone(found.tzinfo) if found.tzinfo else first - timedelta(hours=5)
+        return {"found_at": found.strftime("%Y-%m-%d %H:%M"), "company": job["company"],
                 "rank": t["rank"] if t else "", "title": job.get("title"), "role": role,
                 "location": location if location is not None else "; ".join(job.get("locations") or [])[:120],
                 "tags": ", ".join(tags), "layer": job["layer"], "source": job["source"],
@@ -506,13 +510,19 @@ class Run:
                 if not e or e.get("rc", 0) >= RECHECK_VERSION or j["key"] in known:
                     continue
                 o, r = e.get("o") or "", e.get("r") or ""
-                if not (o == "seed" or (o in ("seed-drop", "drop") and r.startswith(RECHECK_REASONS))):
+                false_dup = self.false_dup(j, e)
+                if not (o == "seed" or (o in ("seed-drop", "drop") and r.startswith(RECHECK_REASONS)) or false_dup):
                     continue
                 if target is None:
                     cid, t = self.resolve(j["company"])
-                    if not t:
+                    if not t and not false_dup:      # false duplicates come back for every company (ALL tab)
                         continue
-                    j.update(layer="L3", source=sid, cid=cid, target=t, company=t["name"], l3_tag="via L3")
+                    if not t:
+                        # not an H1B_LIST company: keep the time it was first found, so ~900 older jobs go back to
+                        # their place in the ALL / list tabs instead of all landing on top as "found just now"
+                        j["first_found"] = e.get("t")
+                    j.update(layer="L3", source=sid, cid=cid, target=t, company=t["name"] if t else j["company"],
+                             l3_tag="via L3")
                 elif not j.get("layer"):
                     j.update(layer="L1" if spec["type"] in OWN_TYPES else "L2", source=sid, cid=target["cid"],
                              company=target["name"], target=target)
@@ -522,10 +532,26 @@ class Run:
                 j["recheck"] = True
                 out.append(j)
                 known.add(j["key"])
-        out.sort(key=lambda j: (j["target"]["rank"], j["layer"]))
+        out.sort(key=lambda j: ((j.get("target") or {}).get("rank", 999), j["layer"]))
         if out:
-            self.log("re-check: %d older H1B_LIST jobs waiting, %d this run" % (len(out), min(len(out), RECHECK_PER_RUN)))
+            self.log("re-check: %d older jobs waiting, %d this run" % (len(out), min(len(out), RECHECK_PER_RUN)))
         return out[:RECHECK_PER_RUN]
+
+    def false_dup(self, job, entry):
+        """True when this job was saved as a duplicate only because it shared a link that does not name one job
+        (a re-used go.vansh.nyc short link, a generic careers page), and its title is not like the other job's."""
+        o = entry.get("o") or ""
+        if not o.startswith("dup:"):
+            return False
+        other = self.st.seen.get(o[4:])
+        if not other:
+            return False
+        shared = set(entry.get("k") or []) & set(other.get("k") or [])
+        if not shared or set(self.keys_of(job)) & set(other.get("k") or []):
+            return False                     # matched by title, or still matches by a real job id: a real duplicate
+        if other.get("c") != entry.get("c"):
+            return True                      # another company's job: never the same job
+        return not rules.similar_titles(rules.title_tokens(job.get("title")), rules.title_tokens(other.get("ti")))
 
     def _target_by_cid(self, cid):
         return next((t for t in self.targets if t["cid"] == cid), None)

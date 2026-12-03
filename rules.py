@@ -601,5 +601,20 @@ def url_keys(url):
     if m:
         keys.add("phenom:%s:%s" % (host, m.group(1)))
     clean_path = re.sub(r"/(en|en-us|en_us|en-gb)(?=/)", "", path.lower())
-    keys.add("u:" + host.replace("www.", "") + clean_path)
+    if not weak_url(host, clean_path):
+        keys.add("u:" + host.replace("www.", "") + clean_path)
     return keys
+
+
+# Links that do NOT identify one job, so "same link" must not mean "same job" (found 2026-12-03):
+#  - short links: vanshb03's go.vansh.nyc/<code> codes are RE-USED for other jobs (1,333 jobs were hidden as
+#    "duplicates" of older, unrelated jobs, mostly at other companies);
+#  - generic career pages with no job id ("careers.withwaymo.com/jobs", "/careers").
+SHORT_LINK_HOSTS = {"go.vansh.nyc", "bit.ly", "tinyurl.com", "lnkd.in", "t.co", "rebrand.ly", "shorturl.at"}
+
+
+def weak_url(host, path):
+    host = host.replace("www.", "")
+    if host in SHORT_LINK_HOSTS:
+        return True
+    return not re.search(r"\d", path) and path.count("/") <= 2

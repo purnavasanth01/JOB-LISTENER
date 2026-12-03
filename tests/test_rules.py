@@ -238,6 +238,16 @@ class Identity(unittest.TestCase):
         self.assertIn("wd:wf:r-123456", rules.url_keys(
             "https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobs/job/Charlotte/Tech-Intern_R-123456"))
 
+    def test_url_keys_ignore_weak_links(self):
+        # vanshb03 short links are re-used for other jobs; generic career pages name no job
+        self.assertEqual(set(), rules.url_keys("https://go.vansh.nyc/1dx"))
+        self.assertEqual(set(), rules.url_keys("https://careers.withwaymo.com/jobs"))
+        self.assertEqual(set(), rules.url_keys("https://www.example.com/careers/"))
+        self.assertIn("u:jobright.ai/jobs/info/6af1fc4d1116f6f0a076417f",
+                      rules.url_keys("https://jobright.ai/jobs/info/6af1fc4d1116f6f0a076417f"))
+        self.assertIn("u:careers.example.com/us/job/software-engineer-intern",
+                      rules.url_keys("https://careers.example.com/us/job/software-engineer-intern"))
+
     def test_similar(self):
         t = rules.title_tokens
         self.assertTrue(rules.similar_titles(t("Software Engineer Intern - Summer 2027"), t("Software Engineer, Intern (2027)")))
