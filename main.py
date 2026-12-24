@@ -38,6 +38,15 @@ L3_SPECS = [{"type": "simplify"}, {"type": "vansh"}, {"type": "jobright"}]      
 DETAIL_BUDGET = 150         # description fetches per run; the rest wait for the next run
 DETAIL_LANES = 8            # websites read in parallel; each website still gets one request at a time
 RUN_BUDGET = 200            # seconds; after this, remaining descriptions wait for the next run
+# 2026-12-17 → 12-23: AMD's site hung for 230 s every run, so RUN_BUDGET was used up before any description was
+# read: every new job was deferred again and again (815 stuck, 0 alerts for 6 days). Now descriptions always get
+# DETAIL_MIN_SECONDS, a source that keeps failing is read only every FAILING_EVERY, and a job that waited longer
+# than LATE_AFTER goes to the app only (LATE_TAG, no push / Telegram), so a catch-up never floods the phone.
+DETAIL_MIN_SECONDS = 90
+FAILING_AFTER = 3           # this many failed runs in a row...
+FAILING_EVERY = 30 * 60     # ...and the source is read only every 30 min until it answers again
+LATE_AFTER = 6 * 3600
+LATE_TAG = "🕓 found late (listener catch-up)"
 BROKEN_AFTER = 3600         # alert when a source has failed for 1 hour...
 BROKEN_AFTER_SLOW = 86400   # ...or 1 day for naturally flaky sources (Microsoft 429s, Google HTML) and any HTTP 429
 REALERT_AFTER = 86400       # a source that broke, came back and broke again is announced again at most once a day
@@ -214,6 +223,7 @@ class Run:
         self.recovered = []            # sources that came back this run (listed in the daily "alive" message)
         self.details_used = 0
         self.rechecked = 0             # older jobs added to the app by the re-check this run (no push)
+        self.late_sent = 0             # jobs that waited > LATE_AFTER for a description, added to the app (no push)
         self.jd_files = {}             # hid -> JD markdown (written to state/jds/ at the end of the run)
 
     # ---------------- helpers
@@ -309,7 +319,7 @@ class Run:
         else:
             due = []
             for s, t in specs:
-                if self.workday_due(s):
+                if self.workday_due(s) and self.failing_due(s):
                     due.append((s, t))
                 else:
                     sid = sources.source_id(s)
@@ -317,8 +327,7 @@ class Run:
                     self.source_ok[sid] = not self.st.health.get(sid, {}).get("fails")   # last known state
             specs = due
         for s, _ in specs:
-            if s["type"] == "workday":
-                self.st.health.setdefault(sources.source_id(s), {})["tried_at"] = self.now_s
+            self.st.health.setdefault(sources.source_id(s), {})["tried_at"] = self.now_s
         wd_gate = threading.BoundedSemaphore(WORKDAY_LANES)
 
         def one(spec, target):
@@ -340,8 +349,23 @@ class Run:
                                            ("unchanged" if not err else "ERROR %s" % str(err)[:90]), secs))
         if self.skipped:
             self.log("workday: %d site(s) read this run, %d wait for their 15-min turn" % (
-                sum(1 for s, _ in specs if s["type"] == "workday"), len(self.skipped)))
+                sum(1 for s, _ in specs if s["type"] == "workday"),
+                sum(1 for sid in self.skipped if sid.startswith("workday:"))))
+            slow = sorted(sid for sid in self.skipped if not sid.startswith("workday:"))
+            if slow:
+                self.log("failing, read every 30 min: %s" % ", ".join(slow))
         return results
+
+    def failing_due(self, spec):
+        """A non-Workday source that failed FAILING_AFTER runs in a row is read only every FAILING_EVERY: one site
+        that hangs (AMD, 230 s) must not eat the time every run needs for job descriptions."""
+        if spec["type"] == "workday" or spec in L3_SPECS:
+            return True                       # Workday has its own turns; the GitHub lists are cheap and the main source
+        h = self.st.health.get(sources.source_id(spec)) or {}
+        last = parse_iso(h.get("tried_at"))
+        if (h.get("fails") or 0) < FAILING_AFTER or last is None:
+            return True
+        return (self.now - last).total_seconds() >= FAILING_EVERY - WORKDAY_SLACK
 
     def workday_due(self, spec):
         """Workday sites are read every WORKDAY_EVERY (WORKDAY_EVERY_429 while answering 429), not every run."""
@@ -484,10 +508,17 @@ class Run:
                     run_index_keys.setdefault(k, j["key"])
         # retry jobs that waited for a description last run
         known = {c["key"] for c in candidates}
+        waited = {p["key"]: p for p in self.st.pending}
+        for c in candidates:              # listed again by its site this run: keep how long it has waited
+            p = waited.get(c["key"])
+            if p:
+                c["deferred_at"] = p.get("deferred_at")
+                c["late"] = self.is_late(p)
         for p in self.st.pending:
             if (p["key"] not in self.st.seen or p.get("recheck")) and p["key"] not in known:
                 cid, target = self.resolve(p["company"]) if p["layer"] == "L3" else (p["cid"], self._target_by_cid(p["cid"]))
                 p["target"] = target
+                p["late"] = self.is_late(p)
                 candidates.append(p)
                 known.add(p["key"])
         self.st.pending = []
@@ -559,7 +590,8 @@ class Run:
     def evaluate(self, candidates):
         since = iso(self.now - timedelta(days=DUP_WINDOW_DAYS))
         # new jobs first (targets by rank, then everything else), re-checks of older jobs last
-        candidates.sort(key=lambda j: (bool(j.get("recheck")), (j.get("target") or {}).get("rank", 999), j["layer"]))
+        candidates.sort(key=lambda j: (bool(j.get("recheck")), bool(j.get("late")),
+                                       (j.get("target") or {}).get("rank", 999), j["layer"]))
         ready = []
         for j in candidates:                              # 1) cheap title / list checks
             if (j["key"] in self.st.seen and not j.get("recheck")) or any(r[0]["key"] == j["key"] for r in ready):
@@ -626,13 +658,18 @@ class Run:
             if dup:
                 self.record(j, "dup:" + dup)
                 continue
-            if j.get("recheck"):                          # older job: app only (alerts.csv), no push / Telegram
-                flags.insert(0, RECHECK_TAG)              # first: the app joins unknown tags onto the one before
+            if j.get("recheck") or j.get("late"):         # older / late job: app only (alerts.csv), no push / Telegram
+                # first: the app joins unknown tags onto the one before
+                flags.insert(0, RECHECK_TAG if j.get("recheck") else LATE_TAG)
+                if j.get("recheck"):
+                    self.rechecked += 1
+                else:
+                    j["first_found"] = j.get("deferred_at")   # found_at = when it was first seen, not now
+                    self.late_sent += 1
                 loc = "; ".join(list(dict.fromkeys(l.strip() for l in (locs or j.get("locations") or []) if l))[:3])
                 self.groups[gkey] = {"count": 1}
                 self.record(j, "alert")
                 self.rows["alerts.csv"].append(self.row(j, role, flags, location=loc, evidence=elig["line"] or ""))
-                self.rechecked += 1
                 continue
             loc = "; ".join(list(dict.fromkeys(l.strip() for l in (locs or j.get("locations") or []) if l))[:3])
             hid = hashlib.sha1(j["key"].encode()).hexdigest()[:10]
@@ -672,7 +709,7 @@ class Run:
         lanes = {}
         for j in need:
             lanes.setdefault(self._site(j), []).append(j)
-        deadline = self.t0 + RUN_BUDGET
+        deadline = max(self.t0 + RUN_BUDGET, time.time() + DETAIL_MIN_SECONDS)
         out = {}
 
         def lane(js):
@@ -729,7 +766,22 @@ class Run:
 
     def defer(self, j):
         p = {k: v for k, v in j.items() if k != "target"}
+        p["deferred_at"] = j.get("deferred_at") or self.now_s
+        if not p.get("late"):
+            p.pop("late", None)
         self.st.pending.append(p)
+
+    def is_late(self, p):
+        """True when a deferred job waited longer than LATE_AFTER. Jobs deferred before `deferred_at` existed
+        (the stuck 2026-12-17 → 12-23 queue) count as late unless their posting date is under a day old.
+        Once late, always late (defer() keeps the flag), so a job deferred again never turns into a push."""
+        if p.get("late"):
+            return True
+        since = parse_iso(p.get("deferred_at"))
+        if since:
+            return (self.now - since).total_seconds() > LATE_AFTER
+        posted = parse_iso(p.get("posted"))
+        return not (posted and (self.now - posted).total_seconds() < 86400)
 
     # ---------------- notifications
     def status_text(self):
@@ -865,9 +917,10 @@ class Run:
         self.deliver()
         self.heartbeat()
         self.prune_stars()
-        self.log("done in %.1fs: %d alerts, %d re-check jobs to app (no push), %d dropped, %d deferred, "
+        self.log("done in %.1fs: %d alerts, %d re-check + %d late jobs to app (no push), %d dropped, %d deferred, "
                  "%d descriptions fetched, %d jobs known" % (
-                     time.time() - self.t0, len(self.alerts), self.rechecked, len(self.rows["dropped.csv"]),
+                     time.time() - self.t0, len(self.alerts), self.rechecked, self.late_sent,
+                     len(self.rows["dropped.csv"]),
                      len(self.st.pending), self.details_used, len(self.st.seen)))
         self.finish()
 
