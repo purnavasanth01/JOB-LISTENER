@@ -1,0 +1,21 @@
+# HoYoverse — Pretraining Infrastructure Researcher Intern
+
+- **Job key:** `simplify:3fb26f07-010e-4bee-a7c3-f7ffe02b8fe3` (req/ID: 3fb26f07-010e-4bee-a7c3-f7ffe02b8fe3)
+- **Employer:** HoYoverse
+- **Role family:** Cloud/DevOps
+- **Location:** Mountain View, CA
+- **Pay:** not stated
+- **Term:** not stated (confirm Summer 2027)
+- **Posted:** 2026-12-14T00:00:00Z · **Found:** 2026-12-14 02:06 CT
+- **Link:** https://jobs.ashbyhq.com/hoyoverse/1d684f49-4b83-4b89-8c4e-64ae3e972694/application?embed=true
+- **Found by:** Listener 3 (Simplify list)
+- **Sponsorship wording:** none found
+- **Flags:** none
+
+## Job description (verbatim)
+
+HoYoverse is committed to providing immersive virtual world experiences to players around the world. We have brought fans popular games including Genshin Impact, Honkai: Star Rail, Honkai Impact 3rd, Tears of Themis, and Zenless Zone Zero, as well as a wide range of entertainment content. Community is at the heart of everything we do. We are devoted to engaging fans and fostering an enthusiastic and inclusive global community. Pushing the boundaries of imagination, we consistently explore cutting-edge game development technologies. In the future, we will continue to expand our content production, technology research, and publishing duties through operations in offices in Singapore, Montreal, Los Angeles, Tokyo, Seoul, and other areas. When you apply to a position with HoYoverse, we will process your personal data. To learn more, please review our comprehensive Global Applicant and Candidate Privacy Policy https://www.hoyoverse.com/en-us/legal/recruitment-privacy-policy. JOB RESPONSIBILITIES - Research, develop, and optimize infrastructure and training frameworks for large-scale language model pretraining. - Investigate and improve distributed training systems, GPU computing, and communication efficiency to support large-scale model training. - Collaborate closely with research and algorithm teams on joint algorithm-system design and optimization, improving training performance, scalability, and efficiency. - Explore and implement advanced techniques in distributed training, high-performance computing, and large-scale AI systems. - Conduct systematic experiments, benchmark performance, and analyze results to identify bottlenecks and optimization opportunities. - Document technical findings, maintain engineering documentation, and communicate insights to guide infrastructure development. MINIMUM QUALIFICATIONS - Currently pursuing a Master's or Ph.D. in Computer Science, Computer Engineering, or a related field, with research experience in computer systems, machine learning systems, or related areas. - Strong programming skills in C/C++ and Python, with experience in Linux environments. - Strong background or hands-on experience in at least one of the following areas: - Distributed training frameworks and large-scale training systems. - High-performance GPU computing and GPU communication. - Reinforcement learning training infrastructure and frameworks. - Familiarity with the architecture and underlying principles of modern deep learning frameworks and distributed computing systems. - Ability to independently identify and solve complex technical problems. - Strong research and engineering skills, with the ability to work collaboratively across research and engineering teams. PREFERRED QUALIFICATIONS - In-depth understanding of the architecture and internals of at least one major distributed training framework. - Experience developing or optimizing high-performance CUDA kernels. - Research experience in computer systems, machine learning systems, or distributed computing, with publications as a core author at top-tier international AI or systems conferences. - Meaningful contributions to open-source infrastructure or deep learning projects. - Hands-on experience with large-scale LLM pretraining workflows and algorithm-system co-design. We are an equal opportunity employer that believes diverse backgrounds are key to bringing our concepts to life. If you're looking to play a key role in creating the best immersive virtual world experience for our users, we invite you to join our team.
+
+## ATS keywords
+
+algorithm, C++, Computer Science, deep learning, Linux, LLM, machine learning, programming, Python

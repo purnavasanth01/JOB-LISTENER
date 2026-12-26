@@ -1,0 +1,21 @@
+# S&T Bank — Analytics Intern - Consumer Banking
+
+- **Job key:** `simplify:20f66c28-bb15-4f14-ad1a-05720f70d54a` (req/ID: 20f66c28-bb15-4f14-ad1a-05720f70d54a)
+- **Employer:** S&T Bank
+- **Role family:** Data
+- **Location:** Main Office
+- **Pay:** $15.00 - $22.21, $15.00/hour
+- **Term:** not stated (confirm Summer 2027)
+- **Posted:** 2026-11-30T00:00:00Z · **Found:** 2026-11-30 10:07 CT
+- **Link:** https://stbancorp.wd5.myworkdayjobs.com/ST_Bank_Careers/job/Main-Office/Intern--Analytics--Consumer-Banking_R-1802
+- **Found by:** Listener 3 (Simplify list)
+- **Sponsorship wording:** none found
+- **Flags:** none
+
+## Job description (verbatim)
+
+S&T Bank Summer Internship Program: May 19, 2027 -August 6, 2027 . . S&T Bank’s Summer Internship Program is a compensated professional learning experience that offers meaningful, practical, real-life experience. . . Summer internship participants will: . Explore careers in the Banking industry, . Participate in volunteer opportunities, . Join Q&A sessions with Bank leaders and executives, . Connect through team building activities and much more! . . Hours may be determined based on the needs of the department but will not exceed 29 hours per week. . . Internship Program Starting Rate: $15.00/hour . . Function : Works under the direction of department management, in a capacity of departmental backup and support, performing assigned duties. . . Duties and Responsibilities: . Assist with developing and analyzing reports that support the lines of business.. Assist with processes that support the householding of customers.. Possess a proficient knowledge of Microsoft Word, Excel and PowerPoint. Operates PC equipment as needed to process information, prepare reports and perform research. . Proficient in working with databases and data visualization tools, including Tableau, to analyze and present insights effectively. . Enter data into spreadsheets and databases to process and prepare reports. . Occasionally travels to various locations; valid driver’s license required. . Performs research and/or analysis on special projects, as assigned. . Maintains a good working relationship with bank employees. . Demonstrates strong interpersonal skills with the ability to work independently, as well as motivated to work as a team player to contribute to the success of the department and in turn, the organization. . Performs additional duties as required. . . Education: . Requires a high school diploma or equivalent education. In pursuit of a four-year degree in data science, computer science, applied mathematics, statistics, finance, accounting, economics, business, or related.. Experience: . Up to one-year general experience preferred.. Physical Demands: . Use of manual dexterity skills for typing and data entry up to 60% of the business day. Specific vision requirements include close vision of 18”-20” for computer work. Must be able to lift and/or move up to 40 lbs. Reasonable accommodations may be made to enable individuals with disabilities to perform essential functions. Occasional travel may be required.. . Offered rates and salaries may vary based on geographic location, market data and on experience, education, and evidenced position specific skill requirements. . . For roles that are incentive eligible, payment is based upon the plan document and company, business, and/or individual performance. . . Equal Opportunity Employer/Protected Veterans/Individuals with Disabilities . . The contractor will not discharge or in any other manner discriminate against employees or applicants because they have inquired about, discussed, or disclosed their own pay or the pay of another employee or applicant. However, employees who have access to the compensation information of other employees or applicants as a part of their essential job functions cannot disclose the pay of other employees or applicants to individuals who do not otherwise have access to compensation information, unless the disclosure is (a) in response to a formal complaint or charge, (b) in furtherance of an investigation, proceeding, hearing, or action, including an investigation conducted by the employer, or (c) consistent with the contractor’s legal duty to furnish information. 41 CFR 60-1.35(c) . . Salary Range: . . . $15.00 - $22.21
+
+## ATS keywords
+
+computer science, databases
